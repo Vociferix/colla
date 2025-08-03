@@ -1,0 +1,16 @@
+[package]
+name = "colla"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+allocator-api2 = { version = "0.3.0", default-features = false }
+hashbrown = { version = "0.15.4", default-features = false, features = ["alloc", "allocator-api2", "core"] }
+serde = { version = "1.0.219", default-features = false, features = ["alloc"], optional = true }
+
+[features]
+default = ["std"]
+std = ["allocator-api2/std"]
+alloc = ["allocator-api2/alloc"]
+serde = ["dep:serde"]
+nightly = ["hashbrown/nightly"]
