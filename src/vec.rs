@@ -2087,3 +2087,58 @@ impl<T: Ord, A: Allocator> Ord for Vec<T, A> {
         Ord::cmp(self.as_slice(), other.as_slice())
     }
 }
+
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize, A: Allocator> serde::Serialize for Vec<T, A> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T, A> serde::Deserialize<'de> for Vec<T, A>
+where
+    T: serde::Deserialize<'de>,
+    A: Allocator + Default,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use core::marker::PhantomData;
+
+        struct Visitor<T, A>(PhantomData<fn() -> (T, A)>);
+
+        impl<'de, T, A> serde::de::Visitor<'de> for Visitor<T, A>
+        where
+            T: serde::Deserialize<'de>,
+            A: Allocator + Default,
+        {
+            type Value = Vec<T, A>;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a sequence of elements")
+            }
+
+            fn visit_seq<S>(self, mut seq: S) -> Result<Vec<T, A>, S::Error>
+            where
+                S: serde::de::SeqAccess<'de>,
+            {
+                let mut vec = Vec::<T, A>::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(value) = seq.next_element()? {
+                    vec.push(value);
+                }
+                Ok(vec)
+            }
+        }
+
+        deserializer.deserialize_seq(Visitor(PhantomData))
+    }
+}
+
+unsafe impl<T: Send, A: Allocator + Send> Send for Vec<T, A> {}
+
+unsafe impl<T: Sync, A: Allocator + Sync> Sync for Vec<T, A> {}

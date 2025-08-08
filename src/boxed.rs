@@ -1158,3 +1158,31 @@ impl<T: std::io::Seek + ?Sized, A: Allocator> std::io::Seek for Box<T, A> {
         (**self).seek_relative(offset)
     }
 }
+
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize, A: Allocator> serde::Serialize for Box<T, A> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        (**self).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T, A> serde::Deserialize<'de> for Box<T, A>
+where
+    T: serde::Deserialize<'de>,
+    A: Allocator + Default,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(Box::new(T::deserialize(deserializer)?))
+    }
+}
+
+unsafe impl<T: Send + ?Sized, A: Allocator + Send> Send for Box<T, A> {}
+
+unsafe impl<T: Sync + ?Sized, A: Allocator + Sync> Sync for Box<T, A> {}

@@ -9,12 +9,12 @@ use core::ptr::NonNull;
 use core::str::Utf8Error;
 
 pub struct String<
-    #[cfg(not(feauture = "alloc"))] A: Allocator,
+    #[cfg(not(feature = "alloc"))] A: Allocator,
     #[cfg(feature = "alloc")] A: Allocator = crate::alloc::Global,
 >(Vec<u8, A>);
 
 pub struct FromUtf8Error<
-    #[cfg(not(feauture = "alloc"))] A: Allocator,
+    #[cfg(not(feature = "alloc"))] A: Allocator,
     #[cfg(feature = "alloc")] A: Allocator = crate::alloc::Global,
 > {
     error: Utf8Error,
@@ -23,7 +23,7 @@ pub struct FromUtf8Error<
 
 pub struct Drain<
     'a,
-    #[cfg(not(feauture = "alloc"))] A: Allocator,
+    #[cfg(not(feature = "alloc"))] A: Allocator,
     #[cfg(feature = "alloc")] A: Allocator = crate::alloc::Global,
 > {
     bytes: &'a mut Vec<u8, A>,
@@ -1551,5 +1551,61 @@ impl<A1: Allocator, A2: Allocator> PartialOrd<String<A2>> for String<A1> {
 impl<A: Allocator> Ord for String<A> {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
         Ord::cmp(self.as_str(), other.as_str())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<A: Allocator> serde::Serialize for String<A> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.as_str().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, A: Allocator + Default> serde::Deserialize<'de> for String<A> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use core::marker::PhantomData;
+
+        struct Visitor<A>(PhantomData<fn() -> A>);
+
+        impl<'de, A: Allocator + Default> serde::de::Visitor<'de> for Visitor<A> {
+            type Value = String<A>;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a UTF-8 string")
+            }
+
+            fn visit_char<E>(self, v: char) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(v.into())
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(v.into())
+            }
+
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match str::from_utf8(v) {
+                    Ok(s) => Ok(s.into()),
+                    Err(_) => Err(E::invalid_value(serde::de::Unexpected::Bytes(v), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_str(Visitor(PhantomData))
     }
 }

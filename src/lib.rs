@@ -1,4 +1,5 @@
 #![allow(unexpected_cfgs)]
+#![cfg_attr(feature = "nightly", feature(allocator_api, ptr_metadata))]
 
 extern crate alloc as std_alloc;
 
@@ -11,10 +12,12 @@ extern crate allocator_api2 as alloc_api;
 pub use alloc_api::alloc;
 
 pub mod boxed;
+pub mod clone;
 pub mod collections;
 pub mod convert;
 pub mod iter;
 pub mod raw_vec;
+pub mod rc;
 pub mod str;
 pub mod string;
 pub mod vec;
@@ -28,6 +31,7 @@ pub mod prelude {
     pub use crate::vec::Vec;
 }
 
+mod metadata;
 mod reflect;
 
 #[cfg(not(feature = "alloc"))]
@@ -99,4 +103,9 @@ where
         core::ops::Bound::Unbounded => len,
     };
     start..end
+}
+
+#[inline(always)]
+fn is_dangling<T: ?Sized>(ptr: *const T) -> bool {
+    (ptr.cast::<()>()).addr() == usize::MAX
 }
