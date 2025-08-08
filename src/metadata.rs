@@ -1,61 +1,28 @@
 use core::mem::size_of;
 use core::ptr::NonNull;
 
-pub trait WithMetadataOf {
-    fn with_metadata_of<U: ?Sized>(&self, ptr: *const U) -> *const U;
+pub trait WithMetadataOfConst {
+    fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U;
 }
 
-pub trait WithMetadataOfMut: WithMetadataOf {
+pub trait WithMetadataOfMut: WithMetadataOfConst {
     fn with_metadata_of_mut<U: ?Sized>(&self, ptr: *const U) -> *mut U;
 }
 
-impl<T: ?Sized> WithMetadataOf for *const T {
+impl<T: ?Sized> WithMetadataOfConst for *const T {
     #[cfg(not(feature = "nightly"))]
-    fn with_metadata_of<U: ?Sized>(&self, ptr: *const U) -> *const U {
-        unsafe {
-            const THIN_PTR_SIZE: usize = core::mem::size_of::<*const u8>();
-            let mut out = ptr;
-            if const { size_of::<*const U>() == THIN_PTR_SIZE } {
-                core::ptr::copy_nonoverlapping(
-                    self as *const Self as *const u8,
-                    core::ptr::addr_of_mut!(out) as *mut u8,
-                    THIN_PTR_SIZE,
-                );
-            } else {
-                let addr = out.addr().to_ne_bytes();
-                let bytes = {
-                    let ptr = core::ptr::addr_of_mut!(out) as *mut u8;
-                    core::slice::from_raw_parts_mut(ptr, size_of::<*const U>())
-                };
-                let src = self.addr().to_ne_bytes();
-                if addr == bytes[..size_of::<usize>()] {
-                    core::ptr::copy_nonoverlapping(
-                        src.as_ptr(),
-                        bytes.as_mut_ptr(),
-                        size_of::<usize>(),
-                    );
-                } else {
-                    core::ptr::copy_nonoverlapping(
-                        src.as_ptr(),
-                        bytes
-                            .as_mut_ptr()
-                            .add(size_of::<*const U>() - size_of::<usize>()),
-                        size_of::<usize>(),
-                    );
-                }
-            }
-            out
-        }
+    fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U {
+        ptr.with_addr(self.addr())
     }
 
     #[cfg(feature = "nightly")]
-    fn with_metadata_of<U: ?Sized>(&self, ptr: *const U) -> *const U {
+    fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U {
         self.with_metadata_of(ptr)
     }
 }
 
-impl<T: ?Sized> WithMetadataOf for *mut T {
-    fn with_metadata_of<U: ?Sized>(&self, ptr: *const U) -> *const U {
+impl<T: ?Sized> WithMetadataOfConst for *mut T {
+    fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U {
         self.with_metadata_of_mut(ptr) as *const U
     }
 }
@@ -63,7 +30,7 @@ impl<T: ?Sized> WithMetadataOf for *mut T {
 impl<T: ?Sized> WithMetadataOfMut for *mut T {
     #[cfg(not(feature = "nightly"))]
     fn with_metadata_of_mut<U: ?Sized>(&self, ptr: *const U) -> *mut U {
-        WithMetadataOf::with_metadata_of(&(*self as *const T), ptr) as *mut U
+        (*self as *const T).with_metadata_of_const(ptr) as *mut U
     }
 
     #[cfg(feature = "nightly")]
@@ -72,14 +39,77 @@ impl<T: ?Sized> WithMetadataOfMut for *mut T {
     }
 }
 
-impl<T: ?Sized> WithMetadataOf for NonNull<T> {
-    fn with_metadata_of<U: ?Sized>(&self, ptr: *const U) -> *const U {
-        WithMetadataOf::with_metadata_of(&self.as_ptr(), ptr)
+impl<T: ?Sized> WithMetadataOfConst for NonNull<T> {
+    fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U {
+        self.as_ptr().with_metadata_of_const(ptr)
     }
 }
 
 impl<T: ?Sized> WithMetadataOfMut for NonNull<T> {
     fn with_metadata_of_mut<U: ?Sized>(&self, ptr: *const U) -> *mut U {
         self.as_ptr().with_metadata_of_mut(ptr)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thin_ptr_test() {
+        let val0 = 0u32;
+        let val1 = 1i32;
+        let ptr0: *const u32 = &val0;
+        let ptr1: *const i32 = &val1;
+        let ptr2 = ptr1.with_metadata_of_const(ptr0);
+        assert_eq!(ptr1.addr(), ptr2.addr());
+        unsafe {
+            assert_eq!(*ptr2, 1);
+        }
+    }
+
+    #[test]
+    fn slice_ptr_test() {
+        let val0: &[u8] = &[0, 1, 2, 3, 4];
+        let val1: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8];
+        let ptr0: *const [u8] = val0;
+        let ptr1: *const [u8] = val1;
+
+        assert_eq!(ptr0.len(), 5);
+        assert_eq!(ptr1.len(), 8);
+
+        let ptr2 = ptr1.with_metadata_of_const(ptr0);
+        assert_eq!(ptr2.len(), ptr0.len());
+        assert_eq!(ptr2.addr(), ptr1.addr());
+        unsafe {
+            assert_eq!(&*ptr2, &val1[0..5]);
+        }
+    }
+
+    #[test]
+    fn trait_obj_ptr_test() {
+        trait GetU32 {
+            fn get_u32(&self) -> u32;
+        }
+
+        impl GetU32 for u32 {
+            fn get_u32(&self) -> u32 {
+                *self
+            }
+        }
+
+        let val0: u32 = 42;
+        let val1: u32 = 24;
+        let ptr0: *const dyn GetU32 = &val0 as &dyn GetU32;
+        let ptr1: *const u32 = &val1;
+
+        unsafe {
+            assert_eq!((*ptr0).get_u32(), 42);
+            assert_eq!((*ptr1).get_u32(), 24);
+
+            let ptr2 = ptr1.with_metadata_of_const(ptr0);
+            assert_eq!((*ptr2).get_u32(), 24);
+            assert_eq!(ptr2.addr(), ptr1.addr());
+        }
     }
 }
