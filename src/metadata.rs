@@ -1,5 +1,5 @@
 use core::mem::size_of;
-use core::ptr::NonNull;
+use core::ptr::{NonNull, addr_of, addr_of_mut};
 
 pub trait WithMetadataOfConst {
     fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U;
@@ -12,7 +12,40 @@ pub trait WithMetadataOfMut: WithMetadataOfConst {
 impl<T: ?Sized> WithMetadataOfConst for *const T {
     #[cfg(not(feature = "nightly"))]
     fn with_metadata_of_const<U: ?Sized>(&self, ptr: *const U) -> *const U {
-        ptr.with_addr(self.addr())
+        if size_of::<*const U>() == size_of::<*const ()>() {
+            let mut out = ptr;
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    addr_of!(*self) as *const u8,
+                    addr_of_mut!(out) as *mut u8,
+                    size_of::<*const U>(),
+                )
+            }
+            out
+        } else {
+            let mut parts: [*const (); 2] = [ptr as *const (), ptr as *const ()];
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    addr_of!(ptr) as *const u8,
+                    addr_of_mut!(parts) as *mut u8,
+                    size_of::<[*const (); 2]>(),
+                );
+            }
+            if parts[0] == (ptr as *const ()) {
+                parts[0] = *self as *const ();
+            } else {
+                parts[1] = *self as *const ();
+            }
+            let mut out = ptr;
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    addr_of!(parts) as *const u8,
+                    addr_of_mut!(out) as *mut u8,
+                    size_of::<*const U>(),
+                );
+            }
+            out
+        }
     }
 
     #[cfg(feature = "nightly")]
